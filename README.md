@@ -17,7 +17,7 @@ The button works with the Marketplace and with HACS. To add it by hand instead:
 
 <!-- ha-marketplace:exclude-end -->
 
-Requires Home Assistant **2025.1** or newer. Tested on 2025.1.0 and 2026.11.2.
+Requires Home Assistant **2025.1** or newer. Tested on 2025.1.0 and 2026.12.3.
 
 ## Set up
 

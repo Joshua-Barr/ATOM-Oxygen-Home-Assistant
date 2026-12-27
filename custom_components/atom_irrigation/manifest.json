@@ -12,7 +12,7 @@
   "issue_tracker": "https://github.com/Joshua-Barr/ATOM-Oxygen-Home-Assistant/issues",
   "loggers": ["custom_components.atom_irrigation"],
   "requirements": [],
-  "version": "0.1.0",
+  "version": "0.2.0",
   "zeroconf": [
     {
       "type": "_http._tcp.local.",

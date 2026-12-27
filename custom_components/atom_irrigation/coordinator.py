@@ -26,12 +26,13 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     HomeAssistantError,
     ServiceValidationError,
 )
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -59,6 +60,12 @@ _LOGGER = logging.getLogger(__name__)
 INSTALL_QUIET_SEC = 30
 INSTALL_RETURN_SEC = 180
 INSTALL_POLL_SEC = 5
+
+# After a restart the socket is back within seconds, but entities stay unavailable until a
+# poll succeeds. Check this long after a reconnect instead of waiting for SCAN_INTERVAL: late
+# enough for a poll caught by the restart to have timed out, and for firmware installed from
+# the controller's own page to be past its trial.
+CATCH_UP_SEC = 12
 
 type AtomConfigEntry = ConfigEntry[AtomCoordinator]
 
@@ -176,6 +183,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
         self._last_snapshot = 0.0  # monotonic time of the last full_state
         self._installing = False
         self._closed = False
+        self._cancel_catch_up: CALLBACK_TYPE | None = None
 
     # ------------------------------------------------------------- lifecycle
 
@@ -281,6 +289,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
 
     async def async_shutdown(self) -> None:
         self._closed = True
+        self._unschedule_catch_up()
         await self._stop_websocket()
         await super().async_shutdown()
 
@@ -423,8 +432,24 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
     @callback
     def _handle_ws_connection(self, connected: bool) -> None:
         self._state.ws_connected = connected
+        self._unschedule_catch_up()
+        if connected and not self._closed:
+            self._cancel_catch_up = async_call_later(
+                self.hass, CATCH_UP_SEC, self._async_catch_up
+            )
         if self.data is not None:
             self.async_update_listeners()
+
+    @callback
+    def _unschedule_catch_up(self) -> None:
+        if self._cancel_catch_up is not None:
+            self._cancel_catch_up()
+            self._cancel_catch_up = None
+
+    async def _async_catch_up(self, _now: datetime) -> None:
+        self._cancel_catch_up = None
+        if not self.last_update_success:
+            await self.async_refresh()
 
     async def _handle_ws_auth_failed(self) -> None:
         self.config_entry.async_start_reauth(self.hass)

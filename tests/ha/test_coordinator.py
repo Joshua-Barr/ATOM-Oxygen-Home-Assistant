@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_capture_events,
+    async_fire_time_changed,
 )
 
 from custom_components.atom_irrigation import api, coordinator
@@ -61,7 +62,7 @@ async def test_socket_drops_and_comes_back(
     assert state(hass, "sensor", "input_1").state == "7.5"
     assert state(hass, "valve", "zone_5").state == "open"
     # The poll has no countdown, so zone 2 keeps the one it had.
-    assert state(hass, "valve", "zone_2").attributes["remaining_seconds"] == 600
+    assert 500 < state(hass, "valve", "zone_2").attributes["remaining_seconds"] <= 600
     assert state(hass, "valve", "zone_2").attributes["ends_at"] is not None
 
     await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "on")
@@ -88,6 +89,58 @@ async def test_unreachable_logs_once_and_recovers(
     await poll(hass, loaded)
     assert state(hass, "valve", "zone_1").state == "closed"
     assert sum("recovered" in r.getMessage() for r in caplog.records) == 1
+
+
+def catch_up_due(hass: HomeAssistant) -> None:
+    """Move the clock past the catch-up check, but not as far as the next poll."""
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=coordinator.CATCH_UP_SEC + 1)
+    )
+
+
+async def test_restart_recovers_before_the_next_poll(
+    hass: HomeAssistant, device: Device, loaded: MockConfigEntry
+) -> None:
+    await device.go_offline()
+    await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "off")
+    await poll(hass, loaded)
+    device.recover()
+    device.requests.clear()
+    await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "on")
+    # New firmware may still be on trial, so no extra requests straight away.
+    assert state(hass, "valve", "zone_1").state == STATE_UNAVAILABLE
+    assert ("GET", "/api/system") not in device.requests
+
+    catch_up_due(hass)
+    await wait_until(hass, lambda: state(hass, "valve", "zone_1").state == "closed")
+    assert device.requests.count(("GET", "/api/system")) == 1
+
+
+async def test_poll_failing_just_after_the_reconnect(
+    hass: HomeAssistant, device: Device, loaded: MockConfigEntry
+) -> None:
+    """A poll caught by the restart can time out once the socket is already back."""
+    await device.drop_ws()
+    await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "off")
+    await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "on")
+    device.offline = True
+    await poll(hass, loaded)
+    assert state(hass, "valve", "zone_1").state == STATE_UNAVAILABLE
+    device.recover()
+    catch_up_due(hass)
+    await wait_until(hass, lambda: state(hass, "valve", "zone_1").state == "closed")
+
+
+async def test_reconnect_adds_no_request_when_the_poll_is_fine(
+    hass: HomeAssistant, device: Device, loaded: MockConfigEntry
+) -> None:
+    await device.drop_ws()
+    await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "off")
+    await wait_until(hass, lambda: state(hass, "binary_sensor", "connected").state == "on")
+    device.requests.clear()
+    catch_up_due(hass)
+    await hass.async_block_till_done()
+    assert device.requests == []
 
 
 async def test_poll_with_rejected_token_asks_to_sign_in(

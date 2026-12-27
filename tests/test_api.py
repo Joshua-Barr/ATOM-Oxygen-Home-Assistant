@@ -184,6 +184,7 @@ class FirmwareInstallTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_request_during_the_trial_rolls_back(self):
         """The simulator really does punish what ``paused`` prevents."""
+        self.dev.trial_sec = 60  # must not run out first on a slow machine
         await self.client.install_firmware(fake_device.firmware_image())
         self.client.paused = False
         await asyncio.sleep(0.25)
