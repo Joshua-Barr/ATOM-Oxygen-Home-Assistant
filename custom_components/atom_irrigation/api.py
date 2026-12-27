@@ -58,6 +58,9 @@ WS_IDLE_TIMEOUT = 20.0
 WS_AUTH_TIMEOUT = 10.0
 WS_BACKOFF_MIN = 1.0
 WS_BACKOFF_MAX = 60.0
+# A connection that lasted this long was a good one, so start again from WS_BACKOFF_MIN. Shorter
+# ones keep backing off: the device may be closing us to make room for another client.
+WS_STEADY_SEC = 60.0
 WS_KEEPALIVE_SEC = 10.0
 
 
@@ -340,6 +343,7 @@ class AtomWebSocket:
         self._on_auth_failed = on_auth_failed
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._authed = False
+        self._authed_at = 0.0
         self._stopping = False
         self._send_lock = asyncio.Lock()
 
@@ -360,7 +364,6 @@ class AtomWebSocket:
         while not self._stopping:
             try:
                 await self._session_once()
-                backoff = WS_BACKOFF_MIN  # clean close after a good session
             except AtomAuthError:
                 _LOGGER.warning("ATOM %s rejected the API token on /ws", self._client.host)
                 if self._on_auth_failed:
@@ -377,6 +380,8 @@ class AtomWebSocket:
                 self._authed = False
                 self._ws = None
                 if was:
+                    if asyncio.get_running_loop().time() - self._authed_at >= WS_STEADY_SEC:
+                        backoff = WS_BACKOFF_MIN
                     self._set_connected(False)
             if self._stopping:
                 return
@@ -407,6 +412,7 @@ class AtomWebSocket:
                 # anything else before auth_ok (auth_required) is ignored
 
             self._authed = True
+            self._authed_at = loop.time()
             self._set_connected(True)
             _LOGGER.debug("ATOM %s ws authenticated", self._client.host)
 

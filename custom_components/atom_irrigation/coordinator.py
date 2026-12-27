@@ -104,9 +104,17 @@ class SensorState:
     calibrated: bool = False
 
 
+def _steady(old: datetime | None, new: datetime) -> datetime:
+    """Keep ``old`` unless the time really moved: readings arrive with a varying delay."""
+    if old is not None and abs((new - old).total_seconds()) < 30:
+        return old
+    return new
+
+
 @dataclass
 class AtomData:
     system: dict[str, Any] = field(default_factory=dict)
+    booted_at: datetime | None = None
     zones: dict[int, ZoneState] = field(default_factory=dict)
     remote_zones: dict[int, RemoteZoneState] = field(default_factory=dict)
     sensors: dict[int, SensorState] = field(default_factory=dict)
@@ -126,10 +134,30 @@ class AtomData:
     last_skip: dict[str, Any] | None = None
     guard: dict[str, Any] = field(default_factory=dict)
     rain_delay_remaining_sec: int = 0
+    rain_delay_until: datetime | None = None
     faults: dict[str, Any] = field(default_factory=dict)
     sequence: dict[str, Any] = field(default_factory=dict)
     last_event: dict[str, Any] | None = None
     ws_connected: bool = False
+
+    # The device reports durations. Turn them into times here, once per reading: done on
+    # each state update, the time would creep forward until the next poll.
+    def set_system(self, system: dict[str, Any]) -> None:
+        self.system = system
+        up = system.get("uptime_ms")
+        if isinstance(up, (int, float)):
+            self.booted_at = _steady(self.booted_at, dt_util.utcnow() - timedelta(milliseconds=up))
+        else:
+            self.booted_at = None
+
+    def set_rain_delay(self, seconds: int) -> None:
+        self.rain_delay_remaining_sec = seconds
+        if seconds > 0:
+            self.rain_delay_until = _steady(
+                self.rain_delay_until, dt_util.utcnow() + timedelta(seconds=seconds)
+            )
+        else:
+            self.rain_delay_until = None
 
     @property
     def io_mode(self) -> bool:
@@ -202,7 +230,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
             raise self._translated(UpdateFailed, err) from err
 
         s = self._state
-        s.system = system
+        s.set_system(system)
         self._apply_config(config)
         self._apply_outputs(outputs)
         for item in sensors.get("sensors", []):
@@ -238,8 +266,9 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
                 return s
             raise self._translated(UpdateFailed, err) from err
 
-        s.system, rain, faults, seq = results[:4]
-        s.rain_delay_remaining_sec = int(rain.get("remaining_sec") or 0)
+        system, rain, faults, seq = results[:4]
+        s.set_system(system)
+        s.set_rain_delay(int(rain.get("remaining_sec") or 0))
         s.faults = faults
         s.sequence = seq
         if len(results) > 4:
@@ -389,7 +418,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
 
             await asyncio.sleep(INSTALL_QUIET_SEC)
             self.client.paused = False
-            self._state.system = await self._async_wait_for_device()
+            self._state.set_system(await self._async_wait_for_device())
         finally:
             self.client.paused = False
             self._installing = False
@@ -423,7 +452,7 @@ class AtomCoordinator(DataUpdateCoordinator[AtomData]):
         (up to 10 s), so mirror the accepted value locally; the poll then confirms.
         """
         await self.async_call(self.client.set_rain_delay(hours), refresh=False)
-        self._state.rain_delay_remaining_sec = max(0, min(168, int(hours))) * 3600
+        self._state.set_rain_delay(max(0, min(168, int(hours))) * 3600)
         self.async_update_listeners()
         await self.async_request_refresh()
 

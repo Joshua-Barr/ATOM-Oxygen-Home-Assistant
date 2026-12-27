@@ -130,22 +130,11 @@ class AtomInputSensor(AtomEntity, SensorEntity):
         }
 
 
-def _round_min(dt: datetime) -> datetime:
-    """Round to the minute so poll-to-poll jitter doesn't spam state changes."""
+def _round_min(dt: datetime | None) -> datetime | None:
+    """To the nearest minute: the device's figures aren't exact to the second."""
+    if dt is None:
+        return None
     return (dt + timedelta(seconds=30)).replace(second=0, microsecond=0)
-
-
-def _rain_delay_until(d: AtomData) -> datetime | None:
-    if d.rain_delay_remaining_sec <= 0:
-        return None
-    return _round_min(dt_util.utcnow() + timedelta(seconds=d.rain_delay_remaining_sec))
-
-
-def _booted_at(d: AtomData) -> datetime | None:
-    up = d.system.get("uptime_ms")
-    if not isinstance(up, (int, float)):
-        return None
-    return _round_min(dt_util.utcnow() - timedelta(milliseconds=up))
 
 
 def _active_zone(d: AtomData) -> str:
@@ -208,7 +197,7 @@ STATUS_SENSORS: tuple[AtomSensorDescription, ...] = (
         key="rain_delay_until",
         translation_key="rain_delay_until",
         device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=_rain_delay_until,
+        value_fn=lambda d: _round_min(d.rain_delay_until),
     ),
     AtomSensorDescription(
         key="last_skip",
@@ -264,7 +253,7 @@ STATUS_SENSORS: tuple[AtomSensorDescription, ...] = (
         translation_key="booted_at",
         device_class=SensorDeviceClass.TIMESTAMP,
         entity_category=EntityCategory.DIAGNOSTIC,
-        value_fn=_booted_at,
+        value_fn=lambda d: _round_min(d.booted_at),
     ),
     AtomSensorDescription(
         key="free_heap",

@@ -10,6 +10,7 @@ import importlib.util
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 import aiohttp
 
@@ -113,6 +114,34 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await ws.stop()
             task.cancel()
+
+    async def test_ws_reconnects_quickly_after_a_steady_connection(self):
+        """Without this every drop doubles the wait for good, up to a minute."""
+        c = self.client(fake_device.TOKEN)
+        step = api.WS_BACKOFF_MIN = 0.0517  # a value nothing else sleeps for
+        waits, real_sleep = [], asyncio.sleep
+
+        async def sleep(delay, *args):
+            if delay and round(delay / step, 6) in (1, 2, 4, 8, 16):
+                waits.append(round(delay / step))
+            await real_sleep(delay, *args)
+
+        ws = api.AtomWebSocket(c, lambda _msg: None, None, None)
+        with mock.patch.object(asyncio, "sleep", sleep):
+            task = asyncio.create_task(ws.run())
+            try:
+                await wait_for(lambda: ws.connected)
+                for drops in (1, 2, 3):  # short sessions: another client may need the socket
+                    await self.dev.drop_ws()
+                    await wait_for(lambda: len(waits) == drops and ws.connected)
+                self.assertEqual(waits, [1, 2, 4])
+                ws._authed_at -= api.WS_STEADY_SEC
+                await self.dev.drop_ws()
+                await wait_for(lambda: len(waits) == 4 and ws.connected)
+                self.assertEqual(waits, [1, 2, 4, 1])
+            finally:
+                await ws.stop()
+                task.cancel()
 
     async def test_rest_is_serialised_and_closes_sockets(self):
         # The device has 4 sockets per server and LRU-evicts on overflow, so a burst

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -386,3 +387,38 @@ async def test_program_controlled_zone(
     await device._set_zone(2, False)
     await wait_until(hass, lambda: state(hass, "valve", "zone_3").state == "closed")
     assert state(hass, "valve", "zone_3").attributes["program_controlled"] is False
+
+
+def test_times_hold_still_between_polls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pushes arrive every 2 s, but the device's uptime is only read every 30 s."""
+    boot = datetime(2026, 12, 27, 9, 54, 21, tzinfo=UTC)
+    now = boot
+    monkeypatch.setattr(coordinator, "dt_util", SimpleNamespace(utcnow=lambda: now))
+    data = coordinator.AtomData()
+    for poll_no in range(1, 20):
+        now = boot + timedelta(seconds=30 * poll_no)
+        delay = poll_no % 5  # seconds between the device answering and us reading it
+        data.set_system({"uptime_ms": (30 * poll_no - delay) * 1000})
+        data.set_rain_delay(7200 - 30 * poll_no + delay)
+        assert data.booted_at == boot + timedelta(seconds=1)
+        assert data.rain_delay_until == boot + timedelta(seconds=7201)
+
+    now += timedelta(minutes=5)
+    data.set_system({"uptime_ms": 4000})  # restarted
+    data.set_rain_delay(24 * 3600)  # set to a day
+    assert data.booted_at == now - timedelta(seconds=4)
+    assert data.rain_delay_until == now + timedelta(days=1)
+    data.set_system({})
+    data.set_rain_delay(0)
+    assert data.booted_at is None
+    assert data.rain_delay_until is None
+
+
+async def test_last_boot_ignores_pushes(
+    hass: HomeAssistant, device: Device, loaded: MockConfigEntry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = state(hass, "sensor", "booted_at").state
+    later = dt_util.utcnow() + timedelta(minutes=3)
+    monkeypatch.setattr(coordinator.dt_util, "utcnow", lambda: later)
+    loaded.runtime_data.async_update_listeners()
+    assert state(hass, "sensor", "booted_at").state == before
