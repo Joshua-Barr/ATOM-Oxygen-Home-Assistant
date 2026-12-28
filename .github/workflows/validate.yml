@@ -71,4 +71,10 @@ jobs:
             -e "s|^\(pytest-homeassistant-custom-component\)==.*|\1==$HARNESS|" tests/ha/requirements.txt
           cat tests/ha/requirements.txt
           pip install -r tests/ha/requirements.txt
-      - run: python -m pytest tests/ha -n auto
+      - name: Run the tests
+        run: |
+          set -o pipefail
+          python -m pytest tests/ha -n auto --tb=short 2>&1 | tee pytest.log && exit 0
+          # Also show the failures on the run's page, which anyone can read; the log needs a sign-in.
+          printf '::error::%s\n' "$(grep -E '^(FAILED|ERROR|E  )' pytest.log | head -40 | sed -z 's/%/%25/g; s/\n/%0A/g')"
+          exit 1
