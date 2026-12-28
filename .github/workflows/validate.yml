@@ -57,6 +57,7 @@ jobs:
           - ha: "2025.1.0"  # the oldest supported release
             harness: "0.13.201"
             python: "3.13"
+            extra: "pycares==4.5.0"  # newer ones keep a thread running, which this harness rejects
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -66,11 +67,12 @@ jobs:
         env:
           HA: ${{ matrix.ha }}
           HARNESS: ${{ matrix.harness }}
+          EXTRA: ${{ matrix.extra }}
         run: |
           sed -i -e "s|core/[0-9.]*/homeassistant|core/$HA/homeassistant|" \
             -e "s|^\(pytest-homeassistant-custom-component\)==.*|\1==$HARNESS|" tests/ha/requirements.txt
           cat tests/ha/requirements.txt
-          pip install -r tests/ha/requirements.txt
+          pip install -r tests/ha/requirements.txt $EXTRA
       - name: Run the tests
         run: |
           set -o pipefail
