@@ -40,3 +40,35 @@ jobs:
           python-version: "3.13"
       - run: pip install aiohttp
       - run: python -m unittest discover -s tests -v
+
+  ha-tests:
+    name: Home Assistant ${{ matrix.ha }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ha: "2026.10.4"
+            harness: "0.13.375"
+            python: "3.14"
+          - ha: "2025.1.0"  # the oldest supported release
+            harness: "0.13.201"
+            python: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Home Assistant and its test harness
+        env:
+          HA: ${{ matrix.ha }}
+          HARNESS: ${{ matrix.harness }}
+        run: |
+          sed -i -e "s|core/[0-9.]*/homeassistant|core/$HA/homeassistant|" \
+            -e "s|^\(pytest-homeassistant-custom-component\)==.*|\1==$HARNESS|" tests/ha/requirements.txt
+          cat tests/ha/requirements.txt
+          pip install -r tests/ha/requirements.txt
+      - run: python -m pytest tests/ha -n auto
