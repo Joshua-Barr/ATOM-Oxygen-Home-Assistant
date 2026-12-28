@@ -1,8 +1,8 @@
 """Newest released controller firmware, read from a small public file.
 
 The controller doesn't know when newer firmware exists, so the integration looks it up in
-``firmware.json`` at the root of its own GitHub repository. The request is a plain download:
-nothing about the controller or the installation is sent.
+``firmware.json`` on ATOM's website, next to the firmware files. The request is a plain
+download: nothing about the controller or the installation is sent.
 
 Each entry names a version and its release notes, and may name an image to install. Without
 an image the integration only announces the version. The SHA-256 in the file guards the
@@ -22,9 +22,7 @@ from typing import Any, Final
 
 import aiohttp
 
-FEED_URL: Final = (
-    "https://raw.githubusercontent.com/Joshua-Barr/ATOM-Oxygen-Home-Assistant/main/firmware.json"
-)
+FEED_URL: Final = "https://atomsystems.com.au/firmware/firmware.json"
 FEED_SCHEMA: Final = 1
 MAX_FEED_BYTES: Final = 64 * 1024
 MAX_IMAGE_BYTES: Final = 3 * 1024 * 1024  # the controller's own limit
@@ -36,7 +34,7 @@ DEFAULT_BOARD: Final = "oxygen"
 
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_IMAGE_MAGIC = 0xE9  # first byte of every ESP32 firmware image
+_IMAGE_STARTS = (b"ATOM-ENC", b"\xe9")  # an encrypted ATOM firmware file, or a plain ESP32 image
 
 
 class FirmwareFeedError(Exception):
@@ -98,7 +96,7 @@ def _parse_image(board: str, item: Any) -> FirmwareImage | None:
 async def fetch_feed(session: aiohttp.ClientSession) -> dict[str, FirmwareRelease]:
     """Download and validate the file."""
     try:
-        # GitHub serves the file as text/plain, so resp.json() would refuse it.
+        # Not resp.json(): that depends on the type the web server gives the file.
         return parse_feed(
             json.loads(await _download(session, FEED_URL, FEED_TIMEOUT, MAX_FEED_BYTES))
         )
@@ -111,7 +109,7 @@ async def fetch_image(session: aiohttp.ClientSession, image: FirmwareImage) -> b
     data = await _download(session, image.url, IMAGE_TIMEOUT, MAX_IMAGE_BYTES)
     if hashlib.sha256(data).hexdigest() != image.sha256:
         raise FirmwareFeedError("the downloaded file doesn't match its checksum")
-    if data[0] != _IMAGE_MAGIC:
+    if not data.startswith(_IMAGE_STARTS):
         raise FirmwareFeedError("the downloaded file isn't a firmware image")
     return data
 

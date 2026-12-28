@@ -34,12 +34,6 @@ def feed(**changes):
     return {"schema": 1, "boards": {"oxygen": {**GOOD, **changes}}}
 
 
-class PublishedFileTests(unittest.TestCase):
-    def test_published_file_is_valid(self):
-        raw = json.loads((ROOT / "firmware.json").read_text(encoding="utf-8"))
-        self.assertIn(firmware.DEFAULT_BOARD, firmware.parse_feed(raw))
-
-
 class ParseTests(unittest.TestCase):
     def test_reads_a_release(self):
         self.assertEqual(
@@ -83,7 +77,7 @@ class ParseTests(unittest.TestCase):
 
 class FetchTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.reply = lambda: web.Response(text=json.dumps(feed()))  # text/plain, like GitHub
+        self.reply = lambda: web.Response(text=json.dumps(feed()))  # text/plain
 
         async def handler(_req):
             return self.reply()
@@ -123,8 +117,9 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
         def image(data):
             return firmware.FirmwareImage(firmware.FEED_URL, hashlib.sha256(data).hexdigest())
 
-        self.reply = lambda: web.Response(body=IMAGE)
-        self.assertEqual(await firmware.fetch_image(self.session, image(IMAGE)), IMAGE)
+        for data in (IMAGE, b"ATOM-ENC" + bytes(9000)):  # plain and encrypted files
+            self.reply = lambda data=data: web.Response(body=data)
+            self.assertEqual(await firmware.fetch_image(self.session, image(data)), data)
 
         huge = b"\xe9" * (firmware.MAX_IMAGE_BYTES + 1)
         for name, served, expected in (

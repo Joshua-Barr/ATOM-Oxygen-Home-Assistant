@@ -65,7 +65,7 @@ action:
 
 ## Firmware updates
 
-Needs version 0.2.0 or later of this integration.
+Needs version 0.2.1 or later of this integration.
 
 When newer firmware is released, the *Firmware* entity shows it in Home Assistant's update list with a link to the release notes. Select **Install** and Home Assistant downloads the file, checks it and sends it to the controller. The controller then checks ATOM's signature, installs it and restarts, which takes a minute or two. Zones, schedules and settings are kept. If the new version fails to start, the controller goes back to the old one.
 
@@ -73,7 +73,7 @@ When newer firmware is released, the *Firmware* entity shows it in Home Assistan
 - **It won't interrupt watering.** The install is refused while a zone or program is running, because the controller has to restart.
 - **Some versions may only be announced.** They have no Install button. Install those from the controller's own web page, which always works too.
 
-Once a day, Home Assistant downloads [a small public file](firmware.json) from GitHub to see whether there is a newer version. It sends nothing about you or your controller. To stop it, disable the *Firmware* entity. Everything else works without internet access.
+Once a day, Home Assistant downloads [a small public file](https://atomsystems.com.au/firmware/firmware.json) from our website to see whether there is a newer version. It sends nothing about you or your controller. To stop it, disable the *Firmware* entity. Everything else works without internet access.
 
 ```yaml
 # Example: install new firmware by itself at 2 pm

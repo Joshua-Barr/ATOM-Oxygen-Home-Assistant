@@ -69,10 +69,10 @@ def start_container(image: str, config_dir: pathlib.Path, reuse_config: bool) ->
         "    custom_components.atom_irrigation: debug\n",
         encoding="utf-8",
     )
-    # Look for firmware on the simulator instead of on GitHub. Only the address changes,
+    # Look for firmware on the simulator instead of on the website. Only the address changes,
     # and that plain http is accepted.
     source = (COMPONENT / "firmware.py").read_text(encoding="utf-8")
-    feed_url = next(ln.strip() for ln in source.splitlines() if "/firmware.json" in ln and "https://" in ln)
+    feed_url = next(ln.split(" = ")[1] for ln in source.splitlines() if ln.startswith("FEED_URL"))
     patched = config_dir / "firmware_local.py"
     patched.write_text(
         source.replace(feed_url, '"http://127.0.0.1:8080/firmware.json"')
